@@ -2,7 +2,7 @@
 
 - Parent branch `work/framevitals-astra-science` in [PR #67](https://github.com/parthdongre/FrameVitals/pull/67) at `dc795ee6b94ebd3825de132ad660141f0b90acdb`.
 - Review branch `work/framevitals-sweep2-optimization`. Tested implementation `539837242c9514a4b0858a4a2b9d188913a87085` with Git tree `9824d3cbca7c949da748263db444e7789a5607e0`.
-- The following commit adds documentation and evidence only. Its SHA is in the PR description. The stack is left open for review.
+- The evidence commit is followed by a browser test lockfile and documentation update. The final head is pinned in the PR description. The stack is left open for review.
 
 ## Checks
 
@@ -16,7 +16,7 @@
 | Frontend | TypeScript and Vite build passed. Four Playwright flows passed and four additional mobile repetitions passed. |
 | Python lint | Repository F401, F841, F821, F822 and F823 checks passed |
 
-Warnings concerned plugin deprecations, assortativity on a degenerate graph, pandas interoperability and model convergence. Linux CPU checks leave macOS, Windows, GPUs, a release wheel matrix and manual assistive technology review unverified. No changes to dependency declarations, public result schema or thresholds.
+Warnings concerned plugin deprecations, assortativity on a degenerate graph, pandas interoperability and model convergence. The initial hosted checks also passed the macOS and Windows smoke tests. GPU execution, a full release wheel matrix and manual assistive technology review remain unverified. No changes to dependency declarations, public result schema or thresholds.
 
 ## Review order
 

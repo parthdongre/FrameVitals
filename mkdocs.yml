@@ -28,6 +28,12 @@ nav:
       - Mathematical methods: research/ASTRA_MATHEMATICAL_METHODS.md
       - Algorithm evaluation: research/ASTRA_ALGORITHM_EVALUATION.md
       - Performance report: benchmarks/ASTRA_PERFORMANCE_REPORT.md
+  - Sweep 2:
+      - Baseline: audits/SWEEP2_BASELINE.md
+      - Performance audit: audits/SWEEP2_PERFORMANCE_AUDIT.md
+      - Benchmark results: benchmarks/SWEEP2_PERFORMANCE_REPORT.md
+      - UX review: audits/SWEEP2_UX_REVIEW.md
+      - Handoff: work-handoff/SWEEP2_HANDOFF.md
   - Protocol architecture: protocols.md
   - Structured data and model diagnostics: structured-data.md
   - Terminal workspace: terminal-ui.md
