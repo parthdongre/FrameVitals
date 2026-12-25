@@ -202,6 +202,25 @@ class PrismResult(_ProtocolResult):
                 f"Nodes         {graph.get('nodes', '?')}",
                 f"Edges         {graph.get('edges', '?')}",
             ])
+            paths = graph.get("shortest_paths") or {}
+            if paths.get("available"):
+                lines.append(
+                    f"Paths         {paths.get('coverage', 'unknown')} coverage"
+                    f" · {paths.get('sources', '?')} sources · {paths.get('method', '?')}"
+                )
+            elif paths.get("reason"):
+                lines.append(f"Paths         unavailable · {paths['reason']}")
+        elif source_kind == "document":
+            document = analysis.get("document", {})
+            lines.extend([
+                f"Words         {document.get('words', '?')}",
+                f"Characters    {document.get('characters', '?')}",
+                "Extraction    " + (
+                    "no text" if document.get("empty_text")
+                    else "partial" if document.get("truncated")
+                    else "no truncation reported"
+                ),
+            ])
         elif source_kind == "model":
             model = analysis.get("model", {})
             lines.extend([
@@ -216,6 +235,17 @@ class PrismResult(_ProtocolResult):
                 f"Dtype         {tensor.get('dtype', '?')}",
                 f"Values        {tensor.get('size', '?')}",
             ])
+            scan = tensor.get("nonfinite") or {}
+            if scan:
+                lines.append(
+                    f"Checked       {scan['checked_values']} ({scan['coverage']})"
+                    f" · {scan['nan_count']} NaN · {scan['inf_count']} infinite"
+                )
+            matrix = tensor.get("matrix") or {}
+            if matrix.get("method"):
+                lines.append(f"Spectrum      {matrix['method']} · {matrix.get('population', '?')}")
+            elif matrix.get("reason"):
+                lines.append(f"Spectrum      unavailable · {matrix['reason']}")
         elif source_kind == "nested":
             nested = analysis.get("nested", {})
             lines.extend([
@@ -239,6 +269,8 @@ class PrismResult(_ProtocolResult):
                 f"ML readiness  {ml.get('score', 'n/a')}  {ml.get('label', '')}",
             ])
 
+        if any(item.get("severity") == "critical" for item in self.beacons):
+            lines.append("CRITICAL      Review critical findings regardless of the health score.")
         lines.extend([
             f"Health        {health.get('overall_score', 'n/a')}  {health.get('label', '')}",
             f"Beacons       {len(self.beacons)}",

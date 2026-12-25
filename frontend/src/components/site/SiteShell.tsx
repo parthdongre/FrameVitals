@@ -1,5 +1,5 @@
 import { Component, useEffect, useState, type ReactNode } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 export type Route =
@@ -34,18 +34,12 @@ export function SiteShell({ route, onNavigate, children }: SiteShellProps) {
       <TopNav route={route} onNavigate={onNavigate} />
 
       <ErrorBoundary>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.main
-            key={route}
-            initial={{ opacity: 0, y: 14, filter: "blur(2px)" }}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-            exit={{ opacity: 0, y: -8, filter: "blur(2px)" }}
-            transition={{ duration: 0.45, ease: "easeOut" }}
-            className="mx-auto w-full max-w-6xl px-6 pb-32 pt-10 sm:px-10 lg:px-16"
-          >
-            {children}
-          </motion.main>
-        </AnimatePresence>
+        <main
+          key={route}
+          className="mx-auto w-full max-w-6xl px-6 pb-32 pt-10 sm:px-10 lg:px-16"
+        >
+          {children}
+        </main>
       </ErrorBoundary>
 
       <Footer />
@@ -104,7 +98,7 @@ function TopNav({
 
         <nav
           aria-label="Main navigation"
-          className="flex max-w-full items-center gap-1 overflow-x-auto"
+          className="grid w-full grid-cols-3 items-center gap-1 sm:flex sm:w-auto"
         >
           {ROUTES.map((r) => (
             <NavLink
@@ -134,7 +128,7 @@ function NavLink({
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative rounded-md px-3 py-1.5 text-sm transition-colors duration-200",
+        "relative rounded-md px-1 py-1.5 text-sm sm:px-3 transition-colors duration-200",
         active
           ? "text-[var(--ink-1)]"
           : "text-[var(--ink-3)] hover:text-[var(--ink-1)]",
@@ -208,24 +202,8 @@ export function PageTitle({
 }) {
   return (
     <div className="mb-12 max-w-3xl">
-      <motion.h1
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
-        className="display-1"
-      >
-        {children}
-      </motion.h1>
-      {subtitle ? (
-        <motion.p
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.06, ease: "easeOut" }}
-          className="lede mt-6"
-        >
-          {subtitle}
-        </motion.p>
-      ) : null}
+      <h1 className="display-1">{children}</h1>
+      {subtitle ? <p className="lede mt-6 [overflow-wrap:anywhere]">{subtitle}</p> : null}
     </div>
   );
 }

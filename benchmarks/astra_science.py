@@ -1,7 +1,7 @@
 """Seeded fresh-process before/after scientific benchmarks (no optional GPU).
 
 python benchmarks/astra_science.py --before /path/to/sol --after . --output docs/benchmarks/astra-results.json
-Timings exclude imports and input construction; CSR conversion is inside measured method.
+First timings include lazy imports and exclude fixture construction; CSR conversion is inside measured method.
 Peak RSS includes process/import/input memory. Tracemalloc is measured in a separate call.
 """
 
@@ -139,6 +139,12 @@ def worker(repo, kind, seed):
     t = time.perf_counter()
     result = run()
     elapsed = time.perf_counter() - t
+    peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if sys.platform == "darwin":
+        peak_rss //= 1024
+    t = time.perf_counter()
+    run()
+    warm = time.perf_counter() - t
     measured = accuracy(result)
     tracemalloc.start()
     run()
@@ -146,7 +152,8 @@ def worker(repo, kind, seed):
     tracemalloc.stop()
     return {
         "seconds": elapsed,
-        "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        "warm_seconds": warm,
+        "peak_rss_kib": peak_rss,
         "python_peak_bytes": peak,
         "seed": seed,
         "accuracy": measured,
@@ -202,6 +209,7 @@ def main():
                 runs.append(json.loads(r.stdout))
             report["results"][label][kind] = {
                 "median_seconds": statistics.median(r["seconds"] for r in runs),
+                "median_warm_seconds": statistics.median(r["warm_seconds"] for r in runs),
                 "max_rss_kib": max(r["peak_rss_kib"] for r in runs),
                 "runs": runs,
             }

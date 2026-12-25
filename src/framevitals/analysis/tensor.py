@@ -42,7 +42,7 @@ def _numpy_sample(tensor: Any, limit: int) -> np.ndarray:
     if count > limit:
         positions = np.sort(np.random.default_rng(42).choice(count, limit, replace=False))
     if isinstance(tensor, np.ndarray):
-        return np.asarray(tensor.flat[positions] if positions is not None else tensor.ravel())
+        return np.asarray(tensor.ravel() if positions is None else tensor.flat[positions])
     value = tensor.detach()
     if positions is not None:
         import torch
@@ -54,24 +54,30 @@ def _numpy_sample(tensor: Any, limit: int) -> np.ndarray:
     return np.asarray(value.cpu().numpy()).reshape(-1)
 
 
-def _nonfinite_summary(tensor: Any, sample: np.ndarray, total: int) -> dict[str, Any]:
+def _nonfinite_summary(
+    tensor: Any, sample: np.ndarray, total: int, nan_count: int, inf_count: int
+) -> dict[str, Any]:
     cap = 10_000_000 if isinstance(tensor, np.ndarray) else 1_000_000
     nan = inf = checked = 0
-    if total <= cap and isinstance(tensor, np.ndarray):
-        for start in range(0, total, 65536):
-            chunk = np.asarray(tensor.flat[start : start + 65536], dtype=float)
-            nan += int(np.isnan(chunk).sum())
-            inf += int(np.isinf(chunk).sum())
+    if total > cap or sample.size == total:
+        nan, inf, checked = nan_count, inf_count, sample.size
+    elif isinstance(tensor, np.ndarray):
+        # Counts are order-independent. Walk in memory order without copying
+        # a non-contiguous input into a flattened temporary.
+        for block in np.nditer(
+            tensor, flags=["external_loop", "buffered", "refs_ok"], order="K", buffersize=65536
+        ):
+            chunk = np.asarray(block, dtype=float)
+            nan += int(np.count_nonzero(np.isnan(chunk)))
+            inf += int(np.count_nonzero(np.isinf(chunk)))
             checked += chunk.size
-    elif total <= cap:
+    else:
         import torch
 
         value = tensor.detach()
         nan = int(torch.isnan(value).sum().item())
         inf = int(torch.isinf(value).sum().item())
         checked = total
-    else:
-        nan, inf, checked = int(np.isnan(sample).sum()), int(np.isinf(sample).sum()), sample.size
     return {
         "coverage": "full" if checked == total else "sampled",
         "sampled": checked != total,
@@ -94,7 +100,7 @@ def _matrix_sketch(tensor: Any, *, max_rows: int = 768, max_columns: int = 768):
     try:
         if exact:
             return (
-                _numpy_sample(tensor, math.prod(shape)).reshape(shape).astype(float),
+                _numpy_sample(tensor, math.prod(shape)).reshape(shape).astype(float, copy=False),
                 False,
                 shape,
             )
@@ -121,7 +127,7 @@ def _spectral_metrics(matrix: np.ndarray, sampled: bool, original_shape) -> dict
     min_dim = min(matrix.shape)
     scale = float(np.max(np.abs(matrix)))
     a = matrix / scale if scale else matrix
-    frobenius_sq = float(np.sum(a * a))
+    frobenius_sq = float(np.einsum("ij,ij->", a, a))
     full = not sampled and (a.size <= 250_000 or min_dim <= 64)
     if full:
         singular = np.linalg.svd(a, compute_uv=False)
@@ -260,7 +266,9 @@ def tensor_metrics(
         "near_zero_fraction_sample": round(near_zero_sample / denom, 8),
     }
 
-    result["nonfinite"] = _nonfinite_summary(tensor, numeric, total_values)
+    result["nonfinite"] = _nonfinite_summary(
+        tensor, numeric, total_values, nan_count_sample, inf_count_sample
+    )
     result["sampling"] = {
         "method": "uniform_without_replacement",
         "seed": 42,
@@ -272,14 +280,15 @@ def tensor_metrics(
         abs_values = np.abs(finite_values)
         scale = float(abs_values.max())
         normalized = finite_values / scale if scale else finite_values
+        p01, p99 = np.quantile(normalized, [0.01, 0.99])
         result["distribution"] = {
             "mean": float(np.mean(normalized) * scale),
             "std": float(np.std(normalized) * scale),
             "min": float(np.min(finite_values)),
             "max": float(np.max(finite_values)),
             "median": float(np.median(normalized) * scale),
-            "p01": float(np.quantile(normalized, 0.01) * scale),
-            "p99": float(np.quantile(normalized, 0.99) * scale),
+            "p01": float(p01 * scale),
+            "p99": float(p99 * scale),
             "l1_sample": float(np.sum(np.abs(normalized)) * scale),
             "l2_sample": float(np.linalg.norm(normalized) * scale),
         }

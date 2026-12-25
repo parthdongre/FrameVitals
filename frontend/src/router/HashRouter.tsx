@@ -67,7 +67,7 @@ export function useHashRoute(): HashRoute & {
       // Same hash — force a re-render anyway in case caller wants to scroll.
       setState({ route, tab });
     }
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
   return { ...state, navigate };
@@ -91,7 +91,7 @@ export function Link({ to, tab, onClick, ...rest }: LinkProps) {
     if (e.button !== 0) return;
     e.preventDefault();
     window.location.hash = buildHash(to, tab);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
   return <a href={buildHash(to, tab)} onClick={handleClick} {...rest} />;
 }

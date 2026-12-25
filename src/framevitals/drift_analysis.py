@@ -166,10 +166,29 @@ def _psi_numeric(ref: np.ndarray, cur: np.ndarray, bins: int = 10) -> float | No
     return psi if math.isfinite(psi) else None
 
 
-def _normalized_wasserstein(ref: np.ndarray, cur: np.ndarray) -> float | None:
+def _empirical_distances(ref: np.ndarray, cur: np.ndarray) -> tuple[float, float]:
+    """Integrate the same empirical CDF difference for both distances.
+
+    Inputs are finite and nonempty. Tied observations have zero interval
+    width. Right insertion includes all observations at the left endpoint.
+    """
+    support = np.concatenate((ref, cur))
+    support.sort()
+    widths = np.diff(support)
+    gap = np.searchsorted(np.sort(ref), support[:-1], side="right") / ref.size
+    gap -= np.searchsorted(np.sort(cur), support[:-1], side="right") / cur.size
+    wasserstein = np.sum(np.abs(gap) * widths)
+    energy = math.sqrt(2.0) * math.sqrt(float(np.sum(gap * gap * widths)))
+    return float(wasserstein), energy
+
+
+def _normalized_wasserstein(
+    ref: np.ndarray, cur: np.ndarray, *, distance: float | None = None
+) -> float | None:
     if len(ref) < 2 or len(cur) < 2:
         return None
-    distance = float(stats.wasserstein_distance(ref, cur))
+    if distance is None:
+        distance = float(stats.wasserstein_distance(ref, cur))
     q1, q3 = np.quantile(ref, [0.25, 0.75])
     scale = float(q3 - q1)
     if scale <= 0:
@@ -216,7 +235,8 @@ def _numeric_column_drift(name: str, ref: pd.Series, cur: pd.Series) -> dict[str
     pooled_std = ref_std if ref_std > 0 else cur_std if cur_std > 0 else 1.0
     z_shift = float((cur_mean - ref_mean) / pooled_std) if pooled_std > 0 else None
 
-    wasserstein = _normalized_wasserstein(ref_arr, cur_arr)
+    distance, energy = _empirical_distances(ref_arr, cur_arr)
+    wasserstein = _normalized_wasserstein(ref_arr, cur_arr, distance=distance)
     psi_severity = _classify_psi(psi)
     wasserstein_severity = _classify_numeric_distance(wasserstein)
     ks_severity = "minor" if ks_p is not None and ks_p < 0.01 else "stable"
@@ -255,7 +275,7 @@ def _numeric_column_drift(name: str, ref: pd.Series, cur: pd.Series) -> dict[str
         "cur_std": _safe_float(cur_std),
         "z_shift": _safe_float(z_shift),
         "z_shift_definition": "mean_difference_over_reference_std_with_current_std_fallback",
-        "energy_distance": float(stats.energy_distance(ref_arr, cur_arr)),
+        "energy_distance": energy,
         "energy_distance_units": "square_root_of_input_units",
         "test_assumptions": "Independent samples; continuous distributions for KS p-values. Ties can make continuous-null p-values conservative.",
         "drift_severity": severity,

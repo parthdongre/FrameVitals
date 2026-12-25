@@ -25,6 +25,7 @@ export interface PlatformResult {
   source: SourceInfo;
   elapsed_ms: number | null;
   score_interpretation: string;
+  scientific_score?: { critical_override: boolean; critical_findings: string[] };
   execution: Record<string, unknown>;
   diagnostics: {
     name: string;
@@ -58,10 +59,12 @@ export const asObject = (v: unknown): Record<string, unknown> =>
     : {};
 export function display(v: unknown): string {
   if (v === null || v === undefined) return "Unavailable";
-  if (typeof v === "number")
-    return Number.isFinite(v)
-      ? v.toLocaleString(undefined, { maximumFractionDigits: 4 })
-      : "Unavailable";
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return "Unavailable";
+    if (v !== 0 && (Math.abs(v) < 1e-4 || Math.abs(v) >= 1e12))
+      return v.toExponential(3);
+    return v.toLocaleString(undefined, { maximumFractionDigits: 4 });
+  }
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (Array.isArray(v))
     return v.length < 10 && v.every((x) => typeof x !== "object")

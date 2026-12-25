@@ -116,13 +116,10 @@ def _coerce_graph(graph: Any, nx: Any) -> tuple[Any, str | None]:
     return graph, None
 
 
-def _even_sample(values: list[Any], count: int) -> list[Any]:
-    if len(values) <= count:
-        return list(values)
-    positions = np.sort(
-        np.random.default_rng(42).choice(len(values), size=max(1, count), replace=False)
-    )
-    return [values[int(i)] for i in positions]
+def _source_positions(size: int, count: int) -> range | np.ndarray:
+    if count >= size:
+        return range(size)
+    return np.sort(np.random.default_rng(42).choice(size, size=count, replace=False))
 
 
 def _safe_float(value: Any) -> float | None:
@@ -279,7 +276,7 @@ def _sample_shortest_paths(
 
     if source_count < 1:
         raise ValueError("source_count must be positive")
-    sources = _even_sample(nodes, min(source_count, len(nodes)))
+    sources = _source_positions(len(nodes), source_count)
     provenance = {
         "coverage": "full" if len(sources) == len(nodes) else "sampled",
         "sampled": len(sources) < len(nodes),
@@ -307,33 +304,32 @@ def _sample_shortest_paths(
     ):
         from scipy.sparse.csgraph import dijkstra
 
-        sparse = nx.to_scipy_sparse_array(
-            graph, nodelist=nodes, weight=weight, dtype=float, format="csr"
-        )
-        sparse.indices = sparse.indices.astype(np.int32)
-        sparse.indptr = sparse.indptr.astype(np.int32)
-        provenance["method"] = "scipy_csr_dijkstra" if weight else "scipy_csr_unweighted"
-        indices = {node: i for i, node in enumerate(nodes)}
+        # NetworkX defaults to graph iteration order, the same order as nodes.
+        sparse = nx.to_scipy_sparse_array(graph, weight=weight, dtype=float, format="csr")
+        sparse.indices = sparse.indices.astype(np.int32, copy=False)
+        sparse.indptr = sparse.indptr.astype(np.int32, copy=False)
+        provenance["method"] = "scipy_csr_dijkstra"
     possible = 0
 
-    for source in sources:
+    for position in sources:
         try:
             if sparse is not None:
-                raw = dijkstra(
-                    sparse,
-                    directed=graph.is_directed(),
-                    indices=indices[source],
-                    unweighted=not bool(weight),
-                )
-                lengths = {nodes[i]: float(v) for i, v in enumerate(raw) if np.isfinite(v)}
-            elif weight:
-                lengths = nx.single_source_dijkstra_path_length(
-                    graph,
-                    source,
-                    weight=weight,
-                )
+                raw = dijkstra(sparse, directed=graph.is_directed(), indices=int(position))
+                reached_mask = np.isfinite(raw)
+                # Distinct nodes can have zero distance. Remove only the source.
+                reached_mask[position] = False
+                block = raw[reached_mask]
             else:
-                lengths = nx.single_source_shortest_path_length(graph, source)
+                source = nodes[position]
+                lengths = (
+                    nx.single_source_dijkstra_path_length(graph, source, weight=weight)
+                    if weight
+                    else nx.single_source_shortest_path_length(graph, source)
+                )
+                lengths.pop(source, None)
+                block = np.fromiter(lengths.values(), dtype=float, count=len(lengths))
+                if weight:
+                    block = block[np.isfinite(block)]
         except Exception as exc:
             return {
                 "available": False,
@@ -341,14 +337,6 @@ def _sample_shortest_paths(
                 "weighted": bool(weight),
                 "weight_attribute": weight,
             }
-        block = np.asarray(
-            [
-                float(distance)
-                for node, distance in lengths.items()
-                if node != source and _safe_float(distance) is not None
-            ],
-            dtype=float,
-        )
         if block.size:
             reached += int(block.size)
             distance_sum += float(np.sum(block))

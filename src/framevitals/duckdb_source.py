@@ -35,13 +35,15 @@ class DuckDBRelationSource:
             return self._metadata_cache
 
         columns = list(self.relation.columns)
-        count_row = self.relation.aggregate(
+        # Only the scalar aggregate crosses into Python. Relation.fetchone
+        # was removed in DuckDB 2, while fetchall is supported in both series.
+        count_rows = self.relation.aggregate(
             "count(*) AS __framevitals_rows"
-        ).fetchone()
-        if not count_row:
+        ).fetchall()
+        if not count_rows:
             raise ValueError("DuckDB relation did not return a row count.")
 
-        rows = int(count_row[0])
+        rows = int(count_rows[0][0])
         schema = self.schema()
         self._metadata_cache = DatasetMetadata(
             name=self.name,
@@ -88,8 +90,12 @@ class DuckDBRelationSource:
                 *[_quoted_identifier(column) for column in columns]
             )
 
-        reader = projected.to_arrow_reader(int(batch_size))
-        yield from reader
+        # DuckDB 1.4 exposes fetch_arrow_reader. Resolve the method on the
+        # type because instance attribute lookup can also return a column.
+        reader = getattr(type(projected), "to_arrow_reader", None)
+        if reader is None:
+            reader = type(projected).fetch_arrow_reader
+        yield from reader(projected, int(batch_size))
 
     def load(self) -> pd.DataFrame:
         """Materialize the complete relation only for exact/full-row APIs."""

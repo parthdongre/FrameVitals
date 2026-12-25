@@ -359,6 +359,7 @@ pub struct ReservoirEntry {
 pub struct PriorityReservoir {
     capacity: usize,
     entries: Vec<ReservoirEntry>,
+    largest_index: usize,
 }
 
 impl PriorityReservoir {
@@ -367,6 +368,7 @@ impl PriorityReservoir {
         Self {
             capacity,
             entries: Vec::with_capacity(capacity),
+            largest_index: 0,
         }
     }
 
@@ -379,18 +381,21 @@ impl PriorityReservoir {
         let entry = ReservoirEntry { priority, value };
 
         if self.entries.len() < self.capacity {
-            self.entries.push(entry);
-            return;
-        }
-        if let Some((index, largest)) = self
-            .entries
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, current)| current.priority)
-        {
-            if priority < largest.priority {
-                self.entries[index] = entry;
+            // max_by_key selects the last entry on ties.
+            if self.entries.is_empty() || priority >= self.entries[self.largest_index].priority {
+                self.largest_index = self.entries.len();
             }
+            self.entries.push(entry);
+        } else if priority < self.entries[self.largest_index].priority {
+            // Most observations are rejected. Rescan only after a replacement.
+            self.entries[self.largest_index] = entry;
+            self.largest_index = self
+                .entries
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, current)| current.priority)
+                .expect("positive capacity and full reservoir")
+                .0;
         }
     }
 
@@ -400,6 +405,7 @@ impl PriorityReservoir {
         self.entries.extend(other.entries);
         self.entries.sort_by_key(|entry| entry.priority);
         self.entries.truncate(self.capacity);
+        self.largest_index = self.entries.len().saturating_sub(1);
         self
     }
 
@@ -468,6 +474,36 @@ mod tests {
     use super::{
         HeavyHittersSketch, HyperLogLog, LogQuantileSketch, NumericSketchState, PriorityReservoir,
     };
+
+    #[test]
+    fn reservoir_matches_full_priority_sort_after_merge_and_further_observations() {
+        for capacity in [1, 7, 256] {
+            for split in [0, 3, 1024] {
+                let mut left = PriorityReservoir::new(capacity);
+                let mut right = PriorityReservoir::new(capacity);
+                let mut all = PriorityReservoir::new(4096);
+                for i in 0..4096 {
+                    let value = i as f64 - 2000.0;
+                    all.observe(value, 11, i);
+                    if i < split {
+                        if i % 2 == 0 {
+                            left.observe(value, 11, i);
+                        } else {
+                            right.observe(value, 11, i);
+                        }
+                    }
+                }
+                let mut merged = left.merge(right);
+                merged.observe(f64::NAN, 11, 1);
+                for i in split..4096 {
+                    merged.observe(i as f64 - 2000.0, 11, i);
+                }
+                all.entries.sort_by_key(|entry| entry.priority);
+                all.entries.truncate(capacity);
+                assert_eq!(merged.values(), all.values());
+            }
+        }
+    }
 
     #[test]
     fn relative_error_holds_at_bin_boundaries() {
