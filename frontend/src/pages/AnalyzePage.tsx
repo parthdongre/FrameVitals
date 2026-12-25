@@ -100,6 +100,8 @@ export function AnalyzePage({
   }
   async function run() {
     if (!file || !preview || running) return;
+    const c = new AbortController();
+    controller.current = c;
     setRunning(true);
     setError(null);
     try {
@@ -109,16 +111,18 @@ export function AnalyzePage({
       if (target) fd.append("target_column", target);
       if (reference) fd.append("reference", reference);
       const result = await postFormData<PlatformResult>("/api/prism", fd, {
+        signal: c.signal,
         timeoutMs: 300000,
       });
+      if (c.signal.aborted) return;
       if (result.schema_version !== "1" || !result.analysis || !result.id)
         throw new Error("The server returned an unsupported result contract.");
       setPlatformResult(result);
       onNavigate("report");
     } catch (e) {
-      setError((e as Error).message || "Analysis failed.");
+      if (!c.signal.aborted) setError((e as Error).message || "Analysis failed.");
     } finally {
-      setRunning(false);
+      if (!c.signal.aborted) setRunning(false);
     }
   }
   return (

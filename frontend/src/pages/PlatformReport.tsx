@@ -71,24 +71,30 @@ function Bars({
   title,
   values,
   percent = false,
+  limit = 20,
 }: {
   title: string;
   values: Record<string, unknown>;
   percent?: boolean;
+  limit?: number;
 }) {
-  const entries = Object.entries(values)
-    .filter(
-      (entry): entry is [string, number] =>
-        typeof entry[1] === "number" && Number.isFinite(entry[1]),
-    )
-    .slice(0, 20);
+  const numeric = Object.entries(values).filter(
+    (entry): entry is [string, number] =>
+      typeof entry[1] === "number" && Number.isFinite(entry[1]),
+  );
+  const entries = numeric.slice(0, limit);
   if (!entries.length) return null;
   const max = percent
     ? 100
-    : Math.max(...entries.map(([, v]) => Math.abs(v)), 1);
+    : Math.max(...entries.map(([, v]) => Math.abs(v))) || 1;
   return (
     <section className="workspace-panel">
       <h2 className="mb-5 text-lg">{title}</h2>
+      {numeric.length > limit && (
+        <p className="workspace-muted mb-4">
+          Showing {limit} of {numeric.length} reported values.
+        </p>
+      )}
       <div className="space-y-4">
         {entries.map(([name, value]) => (
           <div key={name}>
@@ -114,10 +120,15 @@ function Bars({
   );
 }
 function NetworkExcerpt({ value }: { value: unknown }) {
+  const [focus, setFocus] = useState(-1);
   const data = asObject(value);
   const nodes = data.nodes as { id: number; label: string }[] | undefined;
   const edges = data.edges as [number, number][] | undefined;
   if (!nodes?.length || !edges) return null;
+  const visible = edges.filter(([a, b]) => nodes[a] && nodes[b]);
+  const incident = ([a, b]: [number, number]) =>
+    focus === -1 || a === focus || b === focus;
+  const selected = visible.filter(incident);
   const points = nodes.map((node, i) => ({
     ...node,
     x: 250 + 132 * Math.cos((i / nodes.length) * Math.PI * 2),
@@ -148,31 +159,35 @@ function NetworkExcerpt({ value }: { value: unknown }) {
             <path d="M0 0 L6 3 L0 6" fill="#7aa990" />
           </marker>
         </defs>
-        {edges.map(([a, b], i) =>
-          points[a] && points[b] ? (
-            <line
+        {visible.map(([a, b], i) => {
+          const { x, y } = points[a];
+          const end = points[b];
+          return (
+            <path
               key={i}
-              x1={points[a].x}
-              y1={points[a].y}
-              x2={points[b].x}
-              y2={points[b].y}
-              stroke="#7aa990"
-              strokeOpacity="0.5"
+              d={
+                a === b
+                  ? "M" + x + " " + y + " c32 -26 32 26 0 0"
+                  : "M" + x + " " + y + " L" + end.x + " " + end.y
+              }
+              fill="none"
+              stroke="#9ad5ba"
+              strokeOpacity={incident([a, b]) ? 0.85 : 0.12}
               markerEnd={data.directed ? "url(#edge-arrow)" : undefined}
             />
-          ) : null,
-        )}
+          );
+        })}
         {points.map((p) => (
           <g key={p.id}>
             <circle
               cx={p.x}
               cy={p.y}
               r={nodes.length > 25 ? 4 : 7}
-              fill="#5eead4"
+              fill={focus === p.id ? "#ffcc82" : "#5eead4"}
             >
               <title>{p.label}</title>
             </circle>
-            {nodes.length <= 15 && (
+            {(nodes.length <= 10 || focus === p.id) && (
               <text
                 x={p.x}
                 y={p.y - 13}
@@ -180,15 +195,177 @@ function NetworkExcerpt({ value }: { value: unknown }) {
                 fontSize="12"
                 textAnchor="middle"
               >
-                {p.label.slice(0, 18)}
+                {p.label.length > 12 ? p.label.slice(0, 11) + "…" : p.label}
               </text>
             )}
           </g>
         ))}
       </svg>
+      <label className="block text-sm">
+        Focus on a node
+        <select
+          className="workspace-input mt-2"
+          value={focus}
+          onChange={(event) => setFocus(Number(event.target.value))}
+        >
+          <option value={-1}>All displayed nodes</option>
+          {nodes.map((node) => (
+            <option key={node.id} value={node.id}>
+              {node.label} (#{node.id + 1})
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="workspace-muted mt-3" role="status">
+        {selected.length} {data.directed ? "directed" : "undirected"}{" "}
+        connections in this view
+      </p>
+      <ul
+        className="mt-2 max-h-44 space-y-2 overflow-auto text-sm [overflow-wrap:anywhere]"
+        aria-label="Displayed connections"
+      >
+        {selected.map(([a, b], i) => (
+          <li key={i}>
+            {nodes[a].label} {data.directed ? "→" : "↔"} {nodes[b].label}
+            {a === b && " (self-loop)"}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
+
+function PathSummary({ value }: { value: unknown }) {
+  const paths = asObject(value);
+  return (
+    <section className="workspace-panel">
+      <h2 className="text-lg">Shortest paths</h2>
+      {paths.available ? (
+        <>
+          <p className="workspace-muted mt-2">
+            {label(display(paths.method))} · {display(paths.coverage)} coverage
+            · {display(paths.sources)} sources
+          </p>
+          <Detail name="Reachable pairs" value={paths.reached_pairs} />
+          <Detail name="Mean distance" value={paths.mean_distance} />
+          <Detail name="95th percentile" value={paths.p95_distance} />
+          <p className="workspace-muted mt-3">
+            Distances exclude unreachable pairs and paths to the source itself.
+            {paths.quantile_sampled === true &&
+              " The percentile uses a sample of " +
+                display(paths.quantile_sample_size) +
+                " distances."}
+          </p>
+        </>
+      ) : (
+        <p className="workspace-muted mt-2">
+          Paths unavailable. {label(display(paths.reason))}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function TensorSummary({ domain }: { domain: Record<string, unknown> }) {
+  const scan = asObject(domain.nonfinite);
+  const matrix = asObject(domain.matrix);
+  return (
+    <section className="workspace-panel">
+      <h2 className="text-lg">Finite value checks</h2>
+      {scan.checked_values == null ? (
+        <p className="workspace-muted mt-2">{label(display(domain.reason))}</p>
+      ) : (
+        <>
+          <p className="workspace-muted mt-2">
+            Checked {display(scan.checked_values)} of {display(domain.size)}{" "}
+            values · {display(scan.coverage)} coverage
+          </p>
+          <Detail name="NaN count" value={scan.nan_count} />
+          <Detail name="Infinity count" value={scan.inf_count} />
+          <p className="workspace-muted mt-3">
+            Percentages below use {display(domain.sampled_values)} distribution
+            values.
+            {scan.sampled === true &&
+              " Unchecked values may contain NaN or infinity."}
+          </p>
+        </>
+      )}
+      {domain.ndim === 2 && (
+        <>
+          <h3 className="mt-6 text-base">Matrix analysis</h3>
+          {matrix.available ? (
+            <>
+              <p className="workspace-muted mt-2">
+                {label(display(matrix.method))} ·{" "}
+                {display(matrix.analyzed_shape)}
+                {matrix.approximate === true && " · approximate"}
+              </p>
+              {matrix.sampled ? (
+                <p className="workspace-muted mt-2">
+                  Only the sampled submatrix was analyzed. Full-matrix rank is
+                  unknown.
+                </p>
+              ) : null}
+              {matrix.rank != null && (
+                <Detail name="Numerical rank" value={matrix.rank} />
+              )}
+              <Detail
+                name={matrix.sampled ? "Submatrix stable rank" : "Stable rank"}
+                value={matrix.submatrix_stable_rank ?? matrix.stable_rank}
+              />
+              {matrix.condition_status != null && (
+                <Detail
+                  name="Condition number"
+                  value={
+                    matrix.condition_number ??
+                    label(display(matrix.condition_status))
+                  }
+                />
+              )}
+              {matrix.singular_values_truncated === true && (
+                <p className="workspace-muted mt-2">
+                  The reported spectrum is truncated.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="workspace-muted mt-2">
+              Spectrum unavailable. {label(display(matrix.reason))}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function DocumentSummary({ domain }: { domain: Record<string, unknown> }) {
+  return (
+    <section className="workspace-panel">
+      <h2 className="text-lg">Text extraction</h2>
+      <p className="workspace-muted mt-2">
+        {display(domain.format).toUpperCase()} ·{" "}
+        {domain.empty_text
+          ? "No text extracted. Check the encoding or use OCR for scans."
+          : domain.truncated
+            ? "Partial text. Increase analysis depth to inspect more of this document."
+            : "No truncation reported. Counts describe extracted text."}
+      </p>
+      {[
+        "lines",
+        "unique_words",
+        "duplicate_lines",
+        "replacement_characters",
+        "pages_without_text",
+      ]
+        .filter((key) => domain[key] != null)
+        .map((key) => (
+          <Detail key={key} name={key} value={domain[key]} />
+        ))}
+    </section>
+  );
+}
+
 export function PlatformReport({
   result,
   onNavigate,
@@ -202,6 +379,11 @@ export function PlatformReport({
     shape = asObject(profile.shape),
     domain = asObject(a[kind]);
   const health = asObject(a.health);
+  const critical = result.findings.filter(
+    (finding) => finding.severity === "critical",
+  );
+  const override =
+    result.scientific_score?.critical_override || critical.length > 0;
   const metrics: [string, unknown][] =
     kind === "graph"
       ? [
@@ -216,7 +398,7 @@ export function PlatformReport({
             ["Dtype", domain.dtype],
             ["Values", domain.size],
             [
-              "Sample coverage",
+              "Distribution coverage",
               typeof domain.sample_fraction === "number"
                 ? `${(domain.sample_fraction * 100).toFixed(1)}%`
                 : undefined,
@@ -315,6 +497,30 @@ export function PlatformReport({
           </button>
         </div>
       </Section>
+      {override && (
+        <section
+          className="workspace-error mb-6"
+          aria-label="Critical findings"
+        >
+          <h2 className="font-semibold">
+            Review critical findings before using this score
+          </h2>
+          {critical.slice(0, 3).map((finding, i) => (
+            <p className="mt-2 text-sm" key={i}>
+              {finding.title ?? finding.summary}
+            </p>
+          ))}
+          <button
+            type="button"
+            className="mt-3 inline-block text-sm underline"
+            onClick={() => {
+              document.getElementById("findings")?.focus();
+            }}
+          >
+            Read recommendations
+          </button>
+        </section>
+      )}
       <div className="metric-grid mb-6">
         {metrics
           .filter(([, v]) => v !== undefined)
@@ -331,6 +537,8 @@ export function PlatformReport({
               percent
             />
           )}
+          {kind === "document" && <DocumentSummary domain={domain} />}
+          {kind === "tensor" && <TensorSummary domain={domain} />}
           {kind === "tensor" && (
             <Bars
               title="Value diagnostics"
@@ -353,29 +561,17 @@ export function PlatformReport({
             <NetworkExcerpt value={domain.topology_preview} />
           )}
           {kind === "tensor" && (
-            <div>
-              <Bars
-                title="Singular values (up to 24)"
-                values={Object.fromEntries(
-                  ((asObject(domain.matrix).singular_values ?? []) as number[])
-                    .slice(0, 24)
-                    .map((v, i) => [String(i + 1), v]),
-                )}
-              />
-              <p className="workspace-muted mt-2">
-                {!asObject(domain.matrix).method
-                  ? "No valid matrix spectrum is available. "
-                  : asObject(domain.matrix).population === "sampled_submatrix"
-                  ? "Spectrum of a sampled submatrix; it does not estimate full-matrix rank. "
-                  : "Spectrum of the full matrix. "}
-                {!asObject(domain.matrix).method
-                  ? ""
-                  : asObject(domain.matrix).approximate
-                  ? "Randomized approximation; displayed values may be truncated."
-                  : "Full SVD; displayed values may be truncated."}
-              </p>
-            </div>
+            <Bars
+              title="Singular values (up to 24)"
+              limit={24}
+              values={Object.fromEntries(
+                (
+                  (asObject(domain.matrix).singular_values ?? []) as number[]
+                ).map((v, i) => [String(i + 1), v]),
+              )}
+            />
           )}
+          {kind === "graph" && <PathSummary value={domain.shortest_paths} />}
           {kind === "graph" && (
             <Bars title="Degree summary" values={asObject(domain.degree)} />
           )}
@@ -389,7 +585,13 @@ export function PlatformReport({
             />
           )}
           <section className="workspace-panel">
-            <h2 className="text-lg">Findings & next steps</h2>
+            <h2
+              id="findings"
+              tabIndex={-1}
+              className="scroll-mt-44 text-lg sm:scroll-mt-24"
+            >
+              Findings & next steps
+            </h2>
             <p className="workspace-muted mt-2">
               Findings reflect the diagnostics that ran, including any sampling
               or approximation.
@@ -444,7 +646,11 @@ export function PlatformReport({
               {display(health.overall_score)}
               <span className="ml-2 text-sm text-[var(--ink-2)]">/ 100</span>
             </p>
-            <p className="mt-3 text-sm">{display(health.label)}</p>
+            <p className="mt-3 text-sm">
+              {override
+                ? "Critical findings require review"
+                : display(health.label)}
+            </p>
             <p className="workspace-muted mt-4">
               {result.score_interpretation}
             </p>

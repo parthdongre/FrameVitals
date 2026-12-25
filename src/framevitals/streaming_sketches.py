@@ -64,28 +64,34 @@ class NumpyLogQuantileSketch:
         if magnitudes.size == 0:
             return
         keys = np.floor(np.log(magnitudes) / self._log_gamma).astype(np.int64)
-        unique, counts = np.unique(keys, return_counts=True)
+        low, high = int(keys.min()), int(keys.max())
+        # Bound allocation even for very high precision or a wide dynamic range.
+        if high - low < min(65536, keys.size):
+            histogram = np.bincount(keys - low)
+            occupied = np.flatnonzero(histogram)
+            unique, counts = occupied + low, histogram[occupied]
+        else:
+            unique, counts = np.unique(keys, return_counts=True)
         for key, amount in zip(unique.tolist(), counts.tolist(), strict=True):
             integer_key = int(key)
             target[integer_key] = target.get(integer_key, 0) + int(amount)
 
     def update(self, values: Any) -> "NumpyLogQuantileSketch":
         array = np.asarray(values, dtype=np.float64).reshape(-1)
-        finite = array[np.isfinite(array)]
+        mask = np.isfinite(array)
+        finite = array if mask.all() else array[mask]
         if finite.size == 0:
             return self
 
         self.count += int(finite.size)
-        absolute = np.abs(finite)
-        zero_mask = absolute <= self.zero_threshold
-        self.zero_count += int(np.count_nonzero(zero_mask))
-
-        nonzero = finite[~zero_mask]
-        if nonzero.size:
-            negative = nonzero[nonzero < 0.0]
-            positive = nonzero[nonzero > 0.0]
-            self._update_side(self.negative, -negative)
-            self._update_side(self.positive, positive)
+        negative = finite < -self.zero_threshold
+        positive = finite > self.zero_threshold
+        nneg, npos = np.count_nonzero(negative), np.count_nonzero(positive)
+        self.zero_count += int(finite.size - nneg - npos)
+        if nneg:
+            self._update_side(self.negative, -finite if nneg == finite.size else -finite[negative])
+        if npos:
+            self._update_side(self.positive, finite if npos == finite.size else finite[positive])
         return self
 
     def merge(self, other: "NumpyLogQuantileSketch") -> "NumpyLogQuantileSketch":
